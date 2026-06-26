@@ -1,0 +1,5 @@
+venv/
+ovcache/
+.git/
+**/__pycache__/
+*.pyc

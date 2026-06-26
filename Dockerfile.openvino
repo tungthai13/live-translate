@@ -1,0 +1,41 @@
+FROM openvino/ubuntu24_runtime:latest
+
+# Run as root so it can access the passed-through GPU render device and write
+# the model cache; install build/runtime libs for audio decoding.
+USER root
+ENV DEBIAN_FRONTEND=noninteractive PIP_NO_CACHE_DIR=1
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ffmpeg libsndfile1 \
+    && rm -rf /var/lib/apt/lists/*
+
+# CPU-only torch (vad + server top-level import) — avoids the ~2GB CUDA wheel.
+RUN pip install torch --index-url https://download.pytorch.org/whl/cpu
+
+# OpenVINO GenAI pinned to the image's OpenVINO version (2026.2.x) so the GPU
+# plugin keeps working.
+RUN pip install "openvino-genai==2026.2.*"
+
+# Minimal runtime deps for the OpenVINO websocket server. We deliberately skip
+# transformers/optimum/openai-whisper/evaluate — those are only needed by the
+# optional M2M100 server-side translation path, which we don't use (Whisper's
+# own translate task produces English).
+RUN pip install \
+        "faster-whisper==1.2.0" \
+        websockets \
+        "onnxruntime>=1.20.0,<2" \
+        numba \
+        soundfile \
+        scipy \
+        "numpy<2" \
+        librosa \
+        huggingface_hub \
+        fastapi uvicorn python-multipart
+
+WORKDIR /app
+COPY . /app
+
+EXPOSE 9090
+# --max_connection_time is effectively unlimited (1 year) so the browser
+# extension is not force-disconnected every 5 minutes (server default is 300s).
+ENTRYPOINT ["python3", "run_server.py", "--port", "9090", "--backend", "openvino", "--max_connection_time", "31536000"]

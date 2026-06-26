@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# Manage the local, GPU-accelerated Chinese -> English live-subtitle server.
+# The container uses `--restart no`, so it NEVER auto-starts on reboot — you
+# control it entirely with this command.
+#
+# Usage: live-translate [start|stop|restart|status|logs|prewarm <model>]
+set -euo pipefail
+
+NAME=whisperlive-ov
+IMAGE=whisperlive-openvino:latest
+CACHE="${LIVE_TRANSLATE_CACHE:-$HOME/live-translate/ovcache}"
+
+render_gid() { getent group render | cut -d: -f3; }
+
+do_start() {
+  if docker ps --format '{{.Names}}' | grep -qx "$NAME"; then
+    echo "already running on ws://localhost:9090"; return
+  fi
+  if docker ps -a --format '{{.Names}}' | grep -qx "$NAME"; then
+    docker start "$NAME" >/dev/null
+  else
+    mkdir -p "$CACHE"
+    docker run -d --name "$NAME" --restart no \
+      --device /dev/dri --group-add "$(render_gid)" \
+      -p 9090:9090 -v "$CACHE:/root/.cache" "$IMAGE" >/dev/null
+  fi
+  echo "started on ws://localhost:9090"
+}
+
+case "${1:-status}" in
+  start)   do_start ;;
+  stop)    docker stop "$NAME"  >/dev/null 2>&1 && echo "stopped" || echo "not running" ;;
+  restart) docker restart "$NAME" >/dev/null && echo "restarted" ;;
+  status)  docker ps -a --filter "name=$NAME" --format "{{.Names}}: {{.Status}}  {{.Ports}}" || true ;;
+  logs)    docker logs --tail 50 -f "$NAME" ;;
+  prewarm) docker exec "$NAME" python3 /app/scripts/prewarm.py "${2:-small}" ;;
+  *) echo "usage: live-translate [start|stop|restart|status|logs|prewarm <model>]"; exit 1 ;;
+esac
